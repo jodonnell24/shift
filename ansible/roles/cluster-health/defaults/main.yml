@@ -1,0 +1,4 @@
+---
+cluster_health_retries: 60
+cluster_health_delay: 10
+

@@ -1,0 +1,34 @@
+---
+- name: Assert this role runs on the first control-plane host
+  ansible.builtin.assert:
+    that: inventory_hostname == groups['kube_control_plane'][0]
+    fail_msg: "cluster-health must run only on the first control-plane host."
+
+- name: Wait for every node to become Ready
+  ansible.builtin.shell: |
+    set -euo pipefail
+    kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}:{range .status.conditions[*]}{.type}={.status};{end}{"\n"}{end}' \
+      | grep 'Ready=True' \
+      | wc -l
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: ready_count
+  retries: "{{ cluster_health_retries }}"
+  delay: "{{ cluster_health_delay }}"
+  until: ready_count.stdout | int == groups['kubernetes'] | length
+  changed_when: false
+
+- name: Wait for CoreDNS rollout
+  ansible.builtin.command: kubectl -n kube-system rollout status deployment/coredns --timeout=300s
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+
+- name: Print cluster health summary
+  ansible.builtin.debug:
+    msg: |
+      Cluster health verified.
+      Ready nodes: {{ ready_count.stdout }}/{{ groups['kubernetes'] | length }}
+

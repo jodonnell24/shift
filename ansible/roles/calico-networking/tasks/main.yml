@@ -1,0 +1,67 @@
+---
+- name: Assert this role runs on the first control-plane host
+  ansible.builtin.assert:
+    that: inventory_hostname == groups['kube_control_plane'][0]
+    fail_msg: "calico-networking must run only on the first control-plane host."
+
+- name: Check if Calico is already installed
+  ansible.builtin.command: kubectl get daemonset -n kube-system calico-node -o name
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: calico_exists
+  failed_when: false
+  changed_when: false
+
+- name: Apply Calico manifest
+  ansible.builtin.command: kubectl apply -f {{ calico_manifest_url }}
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: calico_apply
+  when: calico_exists.rc != 0
+  changed_when: "'created' in calico_apply.stdout or 'configured' in calico_apply.stdout"
+
+- name: Wait for calico-node DaemonSet to exist
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for _ in $(seq 1 60); do
+      kubectl get daemonset -n kube-system calico-node >/dev/null 2>&1 && exit 0
+      sleep 5
+    done
+    exit 1
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+
+- name: Configure Calico for VXLAN encapsulation
+  ansible.builtin.command: >-
+    kubectl -n kube-system set env daemonset/calico-node
+    CALICO_IPV4POOL_VXLAN=Always
+    CALICO_IPV4POOL_IPIP=Never
+    CALICO_IPV4POOL_CIDR={{ pod_network_cidr }}
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: calico_env
+  changed_when: "'configured' in calico_env.stdout or 'updated' in calico_env.stdout"
+
+- name: Wait for calico-node rollout
+  ansible.builtin.command: kubectl -n kube-system rollout status daemonset/calico-node --timeout=600s
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+
+- name: Wait for Calico kube controllers
+  ansible.builtin.command: kubectl -n kube-system rollout status deployment/calico-kube-controllers --timeout=600s
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+
+- name: Keep the control plane tainted
+  ansible.builtin.command: kubectl taint nodes {{ inventory_hostname }} node-role.kubernetes.io/control-plane:NoSchedule --overwrite
+  when: not schedule_control_plane
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+  failed_when: false
+

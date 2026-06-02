@@ -1,0 +1,129 @@
+---
+- name: Assert this role runs on the first control-plane host
+  ansible.builtin.assert:
+    that: inventory_hostname == groups['kube_control_plane'][0]
+    fail_msg: "control-plane-init must run only on the first control-plane host."
+
+- name: Assert Terraform provided a private node IP
+  ansible.builtin.assert:
+    that:
+      - node_private_ip is defined
+      - node_private_ip | length > 0
+    fail_msg: "node_private_ip must be set in the Terraform-generated inventory."
+
+- name: Check if the control plane already exists
+  ansible.builtin.stat:
+    path: /etc/kubernetes/admin.conf
+  register: admin_conf
+
+- name: Pre-pull Kubernetes control-plane images
+  ansible.builtin.command: kubeadm config images pull --kubernetes-version "v{{ kubernetes_version }}"
+  when: not admin_conf.stat.exists
+  changed_when: false
+
+- name: Run kubeadm init
+  ansible.builtin.command: >-
+    kubeadm init
+    --apiserver-advertise-address={{ node_private_ip }}
+    --pod-network-cidr={{ pod_network_cidr }}
+    --node-name={{ inventory_hostname }}
+    --kubernetes-version=v{{ kubernetes_version }}
+    --cri-socket=unix:///run/containerd/containerd.sock
+  when: not admin_conf.stat.exists
+  register: kubeadm_init
+  changed_when: "'Your Kubernetes control-plane has initialized' in kubeadm_init.stdout"
+
+- name: Create root kubeconfig directory
+  ansible.builtin.file:
+    path: /root/.kube
+    state: directory
+    mode: "0700"
+
+- name: Copy admin kubeconfig for root
+  ansible.builtin.copy:
+    src: /etc/kubernetes/admin.conf
+    dest: /root/.kube/config
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Create user kubeconfig directory
+  ansible.builtin.file:
+    path: "/home/{{ control_plane_kubeconfig_user }}/.kube"
+    state: directory
+    owner: "{{ control_plane_kubeconfig_user }}"
+    group: "{{ control_plane_kubeconfig_user }}"
+    mode: "0700"
+
+- name: Copy admin kubeconfig for the ubuntu user
+  ansible.builtin.copy:
+    src: /etc/kubernetes/admin.conf
+    dest: "/home/{{ control_plane_kubeconfig_user }}/.kube/config"
+    remote_src: true
+    owner: "{{ control_plane_kubeconfig_user }}"
+    group: "{{ control_plane_kubeconfig_user }}"
+    mode: "{{ control_plane_kubeconfig_mode }}"
+
+- name: Wait for the API server port
+  ansible.builtin.wait_for:
+    host: "{{ node_private_ip }}"
+    port: 6443
+    timeout: 360
+
+- name: Wait for the API server readyz endpoint
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for _ in $(seq 1 120); do
+      kubectl get --raw='/readyz' 2>/dev/null | grep -q ok && exit 0
+      sleep 3
+    done
+    exit 1
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: apiready
+  changed_when: false
+  failed_when: false
+
+- name: Capture control-plane diagnostics if API server is not ready
+  when: apiready.rc != 0
+  block:
+    - name: Write control-plane diagnostics
+      ansible.builtin.shell: |
+        set -euo pipefail
+        {
+          echo '=== crictl ps -a control-plane ==='
+          crictl ps -a || true
+          echo '=== kubelet journal ==='
+          journalctl -u kubelet --no-pager -n 200 || true
+        } > /var/tmp/control-plane-debug.log
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Fail because API server is not ready
+      ansible.builtin.fail:
+        msg: "API server not ready; diagnostics written to /var/tmp/control-plane-debug.log"
+
+- name: Confirm authenticated API requests work
+  ansible.builtin.command: kubectl get nodes -o name
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: apiserver_nodes
+  retries: 20
+  delay: 6
+  until: apiserver_nodes.rc == 0
+  changed_when: false
+
+- name: Generate worker join command
+  ansible.builtin.command: kubeadm token create --print-join-command --ttl 2h
+  register: join_cmd_raw
+  changed_when: false
+
+- name: Store worker join command
+  ansible.builtin.set_fact:
+    kubeadm_join_command: "{{ join_cmd_raw.stdout }}"
+    cacheable: true
+

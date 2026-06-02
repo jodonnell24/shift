@@ -1,0 +1,44 @@
+---
+- name: Preflight baseline configuration
+  hosts: kubernetes
+  become: true
+  gather_facts: true
+  roles:
+    - role: preflight
+  tags: [preflight]
+
+- name: Common runtime and Kubernetes packages
+  hosts: kubernetes
+  become: true
+  roles:
+    - role: common-setup
+  tags: [common]
+
+- name: Initialize kubeadm control plane
+  hosts: "{{ groups['kube_control_plane'][0] }}"
+  become: true
+  roles:
+    - role: control-plane-init
+  tags: [control_plane]
+
+- name: Install Calico CNI
+  hosts: "{{ groups['kube_control_plane'][0] }}"
+  become: true
+  roles:
+    - role: calico-networking
+  tags: [cni, calico]
+
+- name: Join worker nodes
+  hosts: kube_workers
+  become: true
+  roles:
+    - role: workers-join
+  tags: [workers]
+
+- name: Verify cluster health
+  hosts: "{{ groups['kube_control_plane'][0] }}"
+  become: true
+  roles:
+    - role: cluster-health
+  tags: [health]
+

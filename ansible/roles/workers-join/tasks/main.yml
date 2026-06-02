@@ -1,0 +1,30 @@
+---
+- name: Assert this role runs only on worker nodes
+  ansible.builtin.assert:
+    that: "'kube_workers' in group_names"
+    fail_msg: "workers-join must target hosts in kube_workers."
+
+- name: Check if worker already joined
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: worker_joined
+
+- name: Read join command from the control plane
+  ansible.builtin.set_fact:
+    kubeadm_join_command: "{{ hostvars[groups['kube_control_plane'][0]].kubeadm_join_command | default('') }}"
+  when: not worker_joined.stat.exists
+
+- name: Fail if join command is missing
+  ansible.builtin.fail:
+    msg: "Join command not available. Run the control-plane-init role first."
+  when: not worker_joined.stat.exists and (kubeadm_join_command | length == 0)
+
+- name: Join worker to the cluster
+  ansible.builtin.command: >-
+    {{ kubeadm_join_command }}
+    --node-name {{ inventory_hostname }}
+    --cri-socket unix:///run/containerd/containerd.sock
+  when: not worker_joined.stat.exists
+  register: join_out
+  changed_when: "'This node has joined the cluster' in join_out.stdout"
+
