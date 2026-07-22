@@ -4,6 +4,29 @@
     that: inventory_hostname == groups['kube_control_plane'][0]
     fail_msg: "cluster-health must run only on the first control-plane host."
 
+- name: Label every node with its AWS topology
+  ansible.builtin.command: >-
+    kubectl label node {{ item }}
+    topology.kubernetes.io/region={{ aws_region }}
+    topology.kubernetes.io/zone={{ hostvars[item].node_availability_zone }}
+    --overwrite
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  loop: "{{ groups['kubernetes'] }}"
+  register: topology_labels
+  changed_when: "'not labeled' not in topology_labels.stdout"
+
+- name: Label worker nodes with their scheduling role
+  ansible.builtin.command: >-
+    kubectl label node {{ item }}
+    node-role.kubernetes.io/worker=true
+    --overwrite
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  loop: "{{ groups['kube_workers'] }}"
+  register: worker_role_labels
+  changed_when: "'not labeled' not in worker_role_labels.stdout"
+
 - name: Wait for every node to become Ready
   ansible.builtin.shell: |
     set -euo pipefail
@@ -31,4 +54,3 @@
     msg: |
       Cluster health verified.
       Ready nodes: {{ ready_count.stdout }}/{{ groups['kubernetes'] | length }}
-

@@ -28,24 +28,46 @@ data "aws_ami" "ubuntu_noble" {
 }
 
 locals {
-  selected_az = coalesce(var.availability_zone, data.aws_availability_zones.available.names[0])
+  selected_azs = length(var.availability_zones) == 2 ? var.availability_zones : slice(data.aws_availability_zones.available.names, 0, 2)
+
+  public_subnets = {
+    primary = {
+      availability_zone = local.selected_azs[0]
+      cidr_block        = var.public_subnet_cidrs[0]
+    }
+    secondary = {
+      availability_zone = local.selected_azs[1]
+      cidr_block        = var.public_subnet_cidrs[1]
+    }
+  }
 
   common_tags = merge(var.extra_tags, {
     Project   = var.project_name
     ManagedBy = "terraform"
-    Phase     = "phase-1-ec2-kubeadm"
+    Phase     = "phase-2-multi-az-workers"
   })
 
   nodes = {
     control = {
-      name          = "k8s-control-01"
-      role          = "control-plane"
-      instance_type = var.control_plane_instance_type
+      name              = "k8s-control-01"
+      role              = "control-plane"
+      instance_type     = var.control_plane_instance_type
+      subnet_key        = "primary"
+      availability_zone = local.public_subnets.primary.availability_zone
     }
-    worker = {
-      name          = "k8s-worker-01"
-      role          = "worker"
-      instance_type = var.worker_instance_type
+    worker_1 = {
+      name              = "k8s-worker-01"
+      role              = "worker"
+      instance_type     = var.worker_instance_type
+      subnet_key        = "primary"
+      availability_zone = local.public_subnets.primary.availability_zone
+    }
+    worker_2 = {
+      name              = "k8s-worker-02"
+      role              = "worker"
+      instance_type     = var.worker_instance_type
+      subnet_key        = "secondary"
+      availability_zone = local.public_subnets.secondary.availability_zone
     }
   }
 }
@@ -69,13 +91,15 @@ resource "aws_internet_gateway" "this" {
 }
 
 resource "aws_subnet" "public" {
+  for_each = local.public_subnets
+
   vpc_id                  = aws_vpc.this.id
-  cidr_block              = var.public_subnet_cidr
-  availability_zone       = local.selected_az
+  cidr_block              = each.value.cidr_block
+  availability_zone       = each.value.availability_zone
   map_public_ip_on_launch = true
 
   tags = merge(local.common_tags, {
-    Name = "${var.project_name}-public-${local.selected_az}"
+    Name = "${var.project_name}-public-${each.value.availability_zone}"
   })
 }
 
@@ -93,13 +117,15 @@ resource "aws_route_table" "public" {
 }
 
 resource "aws_route_table_association" "public" {
-  subnet_id      = aws_subnet.public.id
+  for_each = aws_subnet.public
+
+  subnet_id      = each.value.id
   route_table_id = aws_route_table.public.id
 }
 
 resource "aws_security_group" "k8s" {
   name        = "${var.project_name}-nodes"
-  description = "Phase 1 kubeadm nodes"
+  description = "Phase 2 multi-AZ kubeadm nodes"
   vpc_id      = aws_vpc.this.id
 
   tags = merge(local.common_tags, {
@@ -162,7 +188,7 @@ resource "aws_instance" "node" {
 
   ami                         = data.aws_ami.ubuntu_noble.id
   instance_type               = each.value.instance_type
-  subnet_id                   = aws_subnet.public.id
+  subnet_id                   = aws_subnet.public[each.value.subnet_key].id
   vpc_security_group_ids      = [aws_security_group.k8s.id]
   key_name                    = aws_key_pair.admin.key_name
   associate_public_ip_address = true

@@ -1,6 +1,6 @@
-# Phase 1 Runbook
+# Phase 2 Multi-AZ Worker Runbook
 
-This runbook takes the repo from empty AWS account context to validated nginx on a two-node kubeadm cluster, then destroys the stack.
+This runbook takes the repo from empty AWS account context to validated nginx on a three-node kubeadm cluster, then destroys the stack.
 
 ## 1. Confirm Local Tools
 
@@ -9,6 +9,7 @@ terraform version
 ansible --version
 aws --version
 kubectl version --client=true
+jq --version
 ```
 
 The expected AWS profile name is `lift-shift`.
@@ -59,7 +60,7 @@ cd ..
 ./scripts/run-ansible.sh
 ```
 
-The playbook installs containerd, kubelet, kubeadm, kubectl, and cri-tools on both nodes; initializes the control plane on the private EC2 IP; applies Calico VXLAN; joins the worker; then waits for both nodes and CoreDNS to become healthy.
+The playbook installs containerd, kubelet, kubeadm, kubectl, and cri-tools on all three nodes; initializes the control plane on its private EC2 IP; applies Calico VXLAN; joins both workers; labels every node with its AWS region and Availability Zone; then waits for all nodes and CoreDNS to become healthy.
 
 ## 5. Validate nginx
 
@@ -67,14 +68,14 @@ The playbook installs containerd, kubelet, kubeadm, kubectl, and cri-tools on bo
 ./scripts/validate.sh
 ```
 
-The validation script applies `workloads/nginx-nodeport.yaml`, waits for rollout, curls the worker NodePort, and writes proof under `proof/`.
+The validation script applies `workloads/nginx-nodeport.yaml`, waits for rollout, proves the two replicas are on different workers in different Availability Zones, curls the NodePort through both worker public IPs, checks the PodDisruptionBudget, and writes proof under `proof/`.
 
 Useful manual checks:
 
 ```bash
 terraform -chdir=aws output
 ssh -i ~/.ssh/id_ed25519 ubuntu@$(terraform -chdir=aws output -raw control_public_ip)
-kubectl get nodes -o wide
+kubectl get nodes -o wide -L topology.kubernetes.io/region,topology.kubernetes.io/zone
 kubectl get pods -A -o wide
 ```
 
@@ -84,7 +85,7 @@ kubectl get pods -A -o wide
 ./scripts/collect-debug.sh
 ```
 
-The debug bundle captures Terraform outputs, node status, kube-system pods, Calico daemonset details, `crictl ps -a`, and kubelet journals.
+The debug bundle captures Terraform outputs, node status, kube-system pods, Calico daemonset details, `crictl ps -a`, and kubelet journals from the control plane and both workers.
 
 ## 7. Destroy
 
@@ -93,4 +94,3 @@ The debug bundle captures Terraform outputs, node status, kube-system pods, Cali
 ```
 
 Cleanup is complete when Terraform reports destroy success and no `Project=lift-shift-k8s` EC2 instances, EBS volumes, or security groups remain.
-

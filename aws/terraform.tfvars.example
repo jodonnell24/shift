@@ -9,3 +9,8 @@ key_pair_name   = "lift-shift-k8s"
 ssh_public_key_path  = "~/.ssh/id_ed25519.pub"
 ssh_private_key_path = "~/.ssh/id_ed25519"
 
+# By default Terraform selects the first two available zones in the region.
+# Set both explicitly when you need deterministic placement.
+# availability_zones = ["us-west-2a", "us-west-2b"]
+
+public_subnet_cidrs = ["10.42.1.0/24", "10.42.2.0/24"]

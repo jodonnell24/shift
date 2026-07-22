@@ -2,14 +2,18 @@
 
 [all]
 %{ for key in sort(keys(nodes)) ~}
-${nodes[key].name} ansible_host=${public_ips[key]} ansible_user=${ansible_user} node_private_ip=${private_ips[key]}
+${nodes[key].name} ansible_host=${public_ips[key]} ansible_user=${ansible_user} node_private_ip=${private_ips[key]} node_availability_zone=${nodes[key].availability_zone}
 %{ endfor ~}
 
 [kube_control_plane]
 ${nodes["control"].name}
 
 [kube_workers]
-${nodes["worker"].name}
+%{ for key in sort(keys(nodes)) ~}
+%{ if nodes[key].role == "worker" ~}
+${nodes[key].name}
+%{ endif ~}
+%{ endfor ~}
 
 [kubernetes:children]
 kube_control_plane
@@ -18,4 +22,3 @@ kube_workers
 [kubernetes:vars]
 ansible_ssh_private_key_file=${ssh_private_key_path}
 ansible_python_interpreter=/usr/bin/python3
-

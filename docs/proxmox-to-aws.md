@@ -5,10 +5,11 @@ The original homelab pattern was a self-managed Kubernetes cluster on Proxmox: T
 ## What Changed
 
 - Proxmox provider became the AWS provider.
-- VM bridge/VLAN assumptions became a VPC, public subnet, route table, internet gateway, and security group rules.
+- VM bridge/VLAN assumptions became a VPC, two public subnets across Availability Zones, a route table, an internet gateway, and security group rules.
 - Static homelab IPs became Terraform-discovered EC2 public and private IPs.
 - Cloud-init ISO generation became EC2 user data for hostnames.
-- Bare-metal LoadBalancer behavior was deferred; Phase 1 uses a NodePort for a simple external proof.
+- Bare-metal LoadBalancer behavior was deferred; the AWS phases use a NodePort for a simple external proof.
+- Phase 2 explicitly maps AWS Availability Zones into Kubernetes topology labels and spreads the nginx replicas across workers and zones.
 
 ## What Stayed The Same
 
@@ -24,5 +25,4 @@ The original homelab pattern was a self-managed Kubernetes cluster on Proxmox: T
 - Ingress, cert-manager, Flux, Sealed Secrets, and observability.
 - Homelab-specific services such as router/VPN/DNS appliances.
 
-The Phase 1 goal is narrower on purpose: prove that the homelab infrastructure pattern translates to EC2 before introducing managed Kubernetes or AWS-native platform services.
-
+The goal remains narrower on purpose: prove that the homelab infrastructure pattern and worker-level workload placement translate to EC2 before introducing managed Kubernetes or AWS-native platform services. Phase 2 improves worker resilience, but its single control plane is not highly available.

@@ -15,11 +15,41 @@ spec:
       labels:
         app: nginx-demo
     spec:
+      nodeSelector:
+        node-role.kubernetes.io/worker: "true"
+      topologySpreadConstraints:
+        - maxSkew: 1
+          minDomains: 2
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: nginx-demo
+        - maxSkew: 1
+          minDomains: 2
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: nginx-demo
       containers:
         - name: nginx
           image: nginx:1.29-alpine
           ports:
-            - containerPort: 80
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
           resources:
             requests:
               cpu: 25m
@@ -43,4 +73,15 @@ spec:
       port: 80
       targetPort: 80
       nodePort: 30080
-
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: nginx-demo
+  labels:
+    app: nginx-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: nginx-demo

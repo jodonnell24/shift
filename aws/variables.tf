@@ -32,16 +32,29 @@ variable "vpc_cidr" {
   default     = "10.42.0.0/16"
 }
 
-variable "public_subnet_cidr" {
-  description = "CIDR block for the public Kubernetes subnet."
-  type        = string
-  default     = "10.42.1.0/24"
+variable "public_subnet_cidrs" {
+  description = "CIDR blocks for the two public Kubernetes subnets."
+  type        = list(string)
+  default     = ["10.42.1.0/24", "10.42.2.0/24"]
+
+  validation {
+    condition = (
+      length(var.public_subnet_cidrs) == 2 &&
+      alltrue([for cidr in var.public_subnet_cidrs : can(cidrhost(cidr, 0))])
+    )
+    error_message = "public_subnet_cidrs must contain exactly two valid CIDR blocks."
+  }
 }
 
-variable "availability_zone" {
-  description = "Optional explicit availability zone. Defaults to the first available zone in aws_region."
-  type        = string
-  default     = null
+variable "availability_zones" {
+  description = "Optional two availability zones. Defaults to the first two available zones in aws_region."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.availability_zones) == 0 || length(var.availability_zones) == 2
+    error_message = "availability_zones must be empty or contain exactly two availability zones."
+  }
 }
 
 variable "ssh_public_key_path" {
@@ -69,7 +82,7 @@ variable "control_plane_instance_type" {
 }
 
 variable "worker_instance_type" {
-  description = "EC2 instance type for the single worker node."
+  description = "EC2 instance type for each of the two worker nodes."
   type        = string
   default     = "t3.medium"
 }
@@ -85,4 +98,3 @@ variable "extra_tags" {
   type        = map(string)
   default     = {}
 }
-
