@@ -68,7 +68,7 @@ The playbook installs containerd, kubelet, kubeadm, kubectl, and cri-tools on al
 ./scripts/validate.sh
 ```
 
-The validation script applies `workloads/nginx-nodeport.yaml`, waits for rollout, proves the two replicas are on different workers in different Availability Zones, curls the NodePort through both worker public IPs, checks the PodDisruptionBudget, and writes proof under `proof/`.
+The validation script applies `workloads/nginx-nodeport.yaml`, waits for rollout, proves the two replicas are on different workers in different Availability Zones, waits for both NLB targets to become healthy, curls the stable NLB endpoint, checks the PodDisruptionBudget, and writes proof under `proof/`.
 
 Useful manual checks:
 
@@ -79,18 +79,26 @@ kubectl get nodes -o wide -L topology.kubernetes.io/region,topology.kubernetes.i
 kubectl get pods -A -o wide
 ```
 
-## 6. Debug If Needed
+## 6. Demonstrate Failover And Recovery
+
+```bash
+./scripts/test-failover.sh
+```
+
+The script verifies the two-target baseline, drains one worker, waits for its NLB target to become unhealthy, confirms the same NLB URL continues responding through the remaining worker, uncordons the drained worker, and waits for both the Deployment and NLB target group to recover. An exit trap attempts to uncordon the selected worker if the test stops early.
+
+## 7. Debug If Needed
 
 ```bash
 ./scripts/collect-debug.sh
 ```
 
-The debug bundle captures Terraform outputs, node status, kube-system pods, Calico daemonset details, `crictl ps -a`, and kubelet journals from the control plane and both workers.
+The debug bundle captures Terraform outputs, node status, kube-system pods, Calico daemonset details, NLB target health, the stable HTTP endpoint, `crictl ps -a`, and kubelet journals from the control plane and both workers.
 
-## 7. Destroy
+## 8. Destroy
 
 ```bash
 ./scripts/destroy.sh
 ```
 
-Cleanup is complete when Terraform reports destroy success and no `Project=lift-shift-k8s` EC2 instances, EBS volumes, or security groups remain.
+Cleanup is complete when Terraform reports destroy success and no `Project=lift-shift-k8s` EC2 instances, EBS volumes, load balancers, target groups, VPCs, or security groups remain.

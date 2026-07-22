@@ -16,6 +16,7 @@ Use this when publishing a sanitized proof summary. Do not include live public I
 terraform apply
 ./scripts/run-ansible.sh
 ./scripts/validate.sh
+./scripts/test-failover.sh
 ./scripts/destroy.sh
 ```
 
@@ -37,9 +38,24 @@ nginx-demo-...    1/1     Running   k8s-worker-02
 ```
 
 ```text
-curl http://<worker-01-public-ip>:30080
+aws elbv2 describe-target-health ...
+TARGET          STATE
+<worker-01>     healthy
+<worker-02>     healthy
+
+curl http://<nlb-dns-name>
+HTTP/1.1 200 OK
+```
+
+```text
+drain k8s-worker-01
+<worker-01>     unhealthy
+<worker-02>     healthy
+
+curl http://<same-nlb-dns-name>
 HTTP/1.1 200 OK
 
-curl http://<worker-02-public-ip>:30080
-HTTP/1.1 200 OK
+uncordon k8s-worker-01
+<worker-01>     healthy
+<worker-02>     healthy
 ```

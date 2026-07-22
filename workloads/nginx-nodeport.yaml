@@ -66,6 +66,7 @@ metadata:
     app: nginx-demo
 spec:
   type: NodePort
+  externalTrafficPolicy: Local
   selector:
     app: nginx-demo
   ports:

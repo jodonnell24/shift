@@ -133,6 +133,16 @@ resource "aws_security_group" "k8s" {
   })
 }
 
+resource "aws_security_group" "nginx_nlb" {
+  name        = "${var.project_name}-nginx-nlb"
+  description = "Public nginx Network Load Balancer"
+  vpc_id      = aws_vpc.this.id
+
+  tags = merge(local.common_tags, {
+    Name = "${var.project_name}-nginx-nlb"
+  })
+}
+
 resource "aws_vpc_security_group_ingress_rule" "ssh_admin" {
   security_group_id = aws_security_group.k8s.id
   description       = "SSH from admin workstation"
@@ -142,22 +152,31 @@ resource "aws_vpc_security_group_ingress_rule" "ssh_admin" {
   ip_protocol       = "tcp"
 }
 
-resource "aws_vpc_security_group_ingress_rule" "api_admin" {
-  security_group_id = aws_security_group.k8s.id
-  description       = "Kubernetes API from admin workstation"
+resource "aws_vpc_security_group_ingress_rule" "nginx_nlb_admin" {
+  security_group_id = aws_security_group.nginx_nlb.id
+  description       = "nginx NLB HTTP from admin workstation"
   cidr_ipv4         = var.allowed_admin_cidr
-  from_port         = 6443
-  to_port           = 6443
+  from_port         = 80
+  to_port           = 80
   ip_protocol       = "tcp"
 }
 
-resource "aws_vpc_security_group_ingress_rule" "nginx_nodeport_admin" {
-  security_group_id = aws_security_group.k8s.id
-  description       = "nginx validation NodePort from admin workstation"
-  cidr_ipv4         = var.allowed_admin_cidr
-  from_port         = 30080
-  to_port           = 30080
-  ip_protocol       = "tcp"
+resource "aws_vpc_security_group_egress_rule" "nginx_nlb_to_nodeport" {
+  security_group_id            = aws_security_group.nginx_nlb.id
+  description                  = "NLB traffic and health checks to worker NodePorts"
+  referenced_security_group_id = aws_security_group.k8s.id
+  from_port                    = 30080
+  to_port                      = 30080
+  ip_protocol                  = "tcp"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "nginx_nodeport_nlb" {
+  security_group_id            = aws_security_group.k8s.id
+  description                  = "nginx NodePort from the NLB only"
+  referenced_security_group_id = aws_security_group.nginx_nlb.id
+  from_port                    = 30080
+  to_port                      = 30080
+  ip_protocol                  = "tcp"
 }
 
 resource "aws_vpc_security_group_ingress_rule" "cluster_internal" {
@@ -222,6 +241,66 @@ resource "aws_instance" "node" {
     Name = each.value.name
     Role = each.value.role
   })
+}
+
+resource "aws_lb" "nginx" {
+  name                             = "${var.project_name}-nginx"
+  internal                         = false
+  load_balancer_type               = "network"
+  subnets                          = [for key in sort(keys(aws_subnet.public)) : aws_subnet.public[key].id]
+  security_groups                  = [aws_security_group.nginx_nlb.id]
+  enable_cross_zone_load_balancing = true
+
+  tags = merge(local.common_tags, {
+    Name = "${var.project_name}-nginx"
+  })
+}
+
+resource "aws_lb_target_group" "nginx" {
+  name                 = "${var.project_name}-nginx"
+  port                 = 30080
+  protocol             = "TCP"
+  target_type          = "instance"
+  vpc_id               = aws_vpc.this.id
+  deregistration_delay = 15
+
+  health_check {
+    enabled             = true
+    healthy_threshold   = 2
+    unhealthy_threshold = 2
+    interval            = 10
+    matcher             = "200-399"
+    path                = "/"
+    port                = "traffic-port"
+    protocol            = "HTTP"
+    timeout             = 6
+  }
+
+  tags = merge(local.common_tags, {
+    Name = "${var.project_name}-nginx"
+  })
+}
+
+resource "aws_lb_target_group_attachment" "nginx_workers" {
+  for_each = {
+    for key, node in local.nodes : key => node
+    if node.role == "worker"
+  }
+
+  target_group_arn = aws_lb_target_group.nginx.arn
+  target_id        = aws_instance.node[each.key].id
+  port             = 30080
+}
+
+resource "aws_lb_listener" "nginx" {
+  load_balancer_arn = aws_lb.nginx.arn
+  port              = 80
+  protocol          = "TCP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.nginx.arn
+  }
 }
 
 resource "local_file" "ansible_inventory" {

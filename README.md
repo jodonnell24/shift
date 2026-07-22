@@ -2,7 +2,7 @@
 
 This repo takes the shape of a self-managed Proxmox homelab Kubernetes cluster and proves it can run on AWS EC2 with reproducible infrastructure.
 
-Phase 1 proved the basic two-node migration path. Phase 2 adds a second worker in another Availability Zone, explicit Kubernetes topology labels, replica spreading, health probes, a PodDisruptionBudget, and validation that checks both placement and HTTP reachability. The project still avoids EKS, load balancers, ingress, GitOps, and observability so the infrastructure translation remains isolated.
+Phase 1 proved the basic two-node migration path. Phase 2 adds a second worker in another Availability Zone, explicit Kubernetes topology labels, replica spreading, health probes, a PodDisruptionBudget, a Network Load Balancer, and an automated worker-failover demonstration. The project still avoids EKS, ingress, GitOps, and observability so the infrastructure translation remains focused.
 
 ## Architecture
 
@@ -12,9 +12,10 @@ Phase 1 proved the basic two-node migration path. Phase 2 adds a second worker i
 - OS: latest official Ubuntu 24.04 LTS AMI from Canonical
 - Kubernetes: kubeadm with containerd, Kubernetes `1.35.5`, Calico `v3.32.0`
 - Workload: two nginx replicas required to run on separate workers and Availability Zones
-- Validation: NodePort `30080` is tested through both worker public IPs
+- Entry point: one public Network Load Balancer sends traffic only to healthy worker NodePorts
+- Validation: topology, target health, stable HTTP access, controlled worker drain, failover, and recovery
 
-This improves worker and workload resilience, but the single control plane is still not highly available. The public subnets and NodePort remain bounded portfolio-test choices rather than a production exposure model.
+This improves worker and workload resilience, but the single control plane is still not highly available. The public subnets and direct SSH access remain bounded portfolio-test choices rather than a production administration model.
 
 ## Quick Start
 
@@ -59,6 +60,12 @@ Deploy and validate nginx:
 
 ```bash
 ./scripts/validate.sh
+```
+
+Demonstrate worker failover and recovery:
+
+```bash
+./scripts/test-failover.sh
 ```
 
 Tear it down:

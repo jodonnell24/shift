@@ -17,7 +17,7 @@ variable "project_name" {
 }
 
 variable "allowed_admin_cidr" {
-  description = "Public CIDR allowed to SSH, reach the Kubernetes API, and test the nginx NodePort."
+  description = "Public CIDR allowed to SSH to the nodes and reach the nginx NLB."
   type        = string
 
   validation {

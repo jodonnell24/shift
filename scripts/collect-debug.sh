@@ -10,6 +10,10 @@ ssh_user="${SSH_USER:-ubuntu}"
 ssh_opts=(-i "${ssh_key}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
 
 control_ip="$(terraform -chdir="${aws_dir}" output -raw control_public_ip)"
+aws_region="$(terraform -chdir="${aws_dir}" output -raw aws_region)"
+aws_profile="$(terraform -chdir="${aws_dir}" output -raw aws_profile)"
+nginx_url="$(terraform -chdir="${aws_dir}" output -raw nginx_url)"
+target_group_arn="$(terraform -chdir="${aws_dir}" output -raw nginx_target_group_arn)"
 
 mkdir -p "${proof_dir}"
 debug_file="${proof_dir}/debug-$(date +%Y%m%d-%H%M%S).txt"
@@ -35,6 +39,15 @@ debug_file="${proof_dir}/debug-$(date +%Y%m%d-%H%M%S).txt"
   echo
   echo "== control: kubelet journal =="
   ssh "${ssh_opts[@]}" "${ssh_user}@${control_ip}" "sudo journalctl -u kubelet --no-pager -n 250" || true
+  echo
+  echo "== NLB target health =="
+  aws elbv2 describe-target-health \
+    --profile "${aws_profile}" \
+    --region "${aws_region}" \
+    --target-group-arn "${target_group_arn}" || true
+  echo
+  echo "== stable nginx endpoint =="
+  curl -fsS -I "${nginx_url}" || true
   echo
   while IFS=$'\t' read -r worker_name worker_ip; do
     echo "== ${worker_name}: crictl ps -a =="

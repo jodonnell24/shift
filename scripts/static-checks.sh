@@ -8,6 +8,8 @@ terraform -chdir="${repo_root}/aws" fmt -check -recursive
 terraform -chdir="${repo_root}/aws" init -backend=false
 terraform -chdir="${repo_root}/aws" validate
 
+bash -n "${repo_root}"/scripts/*.sh
+
 ANSIBLE_CONFIG="${repo_root}/ansible/ansible.cfg" \
   ansible-playbook -i "${repo_root}/ansible/inventory.example.ini" \
   --syntax-check "${repo_root}/ansible/site.yml"
@@ -19,4 +21,3 @@ else
 fi
 
 "${repo_root}/scripts/secret-scan.sh"
-

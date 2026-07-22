@@ -11,23 +11,39 @@ ssh_user="${SSH_USER:-ubuntu}"
 ssh_opts=(-i "${ssh_key}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
 
 control_ip="$(terraform -chdir="${aws_dir}" output -raw control_public_ip)"
-nodeport_urls=()
-while IFS= read -r url; do
-  nodeport_urls+=("${url}")
-done < <(
-  terraform -chdir="${aws_dir}" output -json nginx_nodeport_urls \
-    | jq -r 'to_entries | sort_by(.key)[] | .value'
-)
-
-if [[ "${#nodeport_urls[@]}" -ne 2 ]]; then
-  echo "Expected two worker NodePort URLs, found ${#nodeport_urls[@]}." >&2
-  exit 1
-fi
+aws_region="$(terraform -chdir="${aws_dir}" output -raw aws_region)"
+aws_profile="$(terraform -chdir="${aws_dir}" output -raw aws_profile)"
+nginx_url="$(terraform -chdir="${aws_dir}" output -raw nginx_url)"
+target_group_arn="$(terraform -chdir="${aws_dir}" output -raw nginx_target_group_arn)"
 
 mkdir -p "${proof_dir}"
 proof_file="${PROOF_FILE:-${proof_dir}/phase2-$(date +%Y%m%d-%H%M%S).txt}"
 validation_tmp_dir="$(mktemp -d)"
 trap 'rm -rf -- "${validation_tmp_dir}"' EXIT
+
+healthy_target_count() {
+  aws elbv2 describe-target-health \
+    --profile "${aws_profile}" \
+    --region "${aws_region}" \
+    --target-group-arn "${target_group_arn}" \
+    --query "length(TargetHealthDescriptions[?TargetHealth.State=='healthy'])" \
+    --output text
+}
+
+wait_for_healthy_targets() {
+  local expected="$1"
+  local actual="0"
+
+  for _ in $(seq 1 60); do
+    if actual="$(healthy_target_count 2>/dev/null)" && [[ "${actual}" == "${expected}" ]]; then
+      return 0
+    fi
+    sleep 5
+  done
+
+  echo "Expected ${expected} healthy NLB targets, found ${actual}." >&2
+  return 1
+}
 
 echo "Applying nginx validation workload..."
 ssh "${ssh_opts[@]}" "${ssh_user}@${control_ip}" "kubectl apply -f -" < "${workload}"
@@ -58,13 +74,13 @@ if [[ "${expected_replicas}" -ne 2 || "${unique_nginx_nodes}" -ne 2 || "${unique
   exit 1
 fi
 
-for index in "${!nodeport_urls[@]}"; do
-  nodeport_url="${nodeport_urls[${index}]}"
-  response_file="${validation_tmp_dir}/nginx-${index}.html"
-  echo "Testing ${nodeport_url}..."
-  curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "${nodeport_url}" >"${response_file}"
-  grep -q "Welcome to nginx" "${response_file}"
-done
+echo "Waiting for both NLB targets to become healthy..."
+wait_for_healthy_targets 2
+
+response_file="${validation_tmp_dir}/nginx.html"
+echo "Testing stable endpoint ${nginx_url}..."
+curl -fsS --retry 18 --retry-delay 5 --retry-all-errors "${nginx_url}" >"${response_file}"
+grep -q "Welcome to nginx" "${response_file}"
 
 {
   echo "Phase 2 multi-AZ validation proof"
@@ -79,12 +95,18 @@ done
   echo
   echo "== kubectl get pod disruption budget =="
   ssh "${ssh_opts[@]}" "${ssh_user}@${control_ip}" "kubectl get poddisruptionbudget/nginx-demo"
-  for nodeport_url in "${nodeport_urls[@]}"; do
-    echo
-    echo "== curl nginx NodePort =="
-    echo "URL: ${nodeport_url}"
-    curl -fsS -I "${nodeport_url}"
-  done
+  echo
+  echo "== NLB target health =="
+  aws elbv2 describe-target-health \
+    --profile "${aws_profile}" \
+    --region "${aws_region}" \
+    --target-group-arn "${target_group_arn}" \
+    --query 'TargetHealthDescriptions[].{Target:Target.Id,State:TargetHealth.State,Reason:TargetHealth.Reason}' \
+    --output table
+  echo
+  echo "== curl stable nginx endpoint =="
+  echo "URL: ${nginx_url}"
+  curl -fsS -I "${nginx_url}"
 } | tee "${proof_file}"
 
 echo
