@@ -2,7 +2,7 @@
 
 [all]
 %{ for key in sort(keys(nodes)) ~}
-${nodes[key].name} ansible_host=${public_ips[key]} ansible_user=${ansible_user} node_private_ip=${private_ips[key]} node_availability_zone=${nodes[key].availability_zone}
+${nodes[key].name} ansible_host=${public_ips[key]} ansible_user=${ansible_user} node_private_ip=${private_ips[key]} node_region=${aws_region} node_availability_zone=${nodes[key].availability_zone}
 %{ endfor ~}
 
 [kube_control_plane]

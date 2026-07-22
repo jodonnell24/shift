@@ -155,7 +155,7 @@ resource "aws_vpc_security_group_ingress_rule" "ssh_admin" {
 resource "aws_vpc_security_group_ingress_rule" "nginx_nlb_admin" {
   security_group_id = aws_security_group.nginx_nlb.id
   description       = "nginx NLB HTTP from admin workstation"
-  cidr_ipv4         = var.allowed_admin_cidr
+  cidr_ipv4         = var.allowed_http_cidr
   from_port         = 80
   to_port           = 80
   ip_protocol       = "tcp"
@@ -311,19 +311,8 @@ resource "local_file" "ansible_inventory" {
     nodes                = local.nodes
     public_ips           = { for key, instance in aws_instance.node : key => instance.public_ip }
     private_ips          = { for key, instance in aws_instance.node : key => instance.private_ip }
+    aws_region           = var.aws_region
     ansible_user         = "ubuntu"
     ssh_private_key_path = pathexpand(var.ssh_private_key_path)
   })
-}
-
-resource "local_file" "ansible_aws_vars" {
-  filename             = "${path.module}/../ansible/group_vars/aws.yml"
-  file_permission      = "0644"
-  directory_permission = "0755"
-  content              = <<-EOT
-    ---
-    aws_region: ${var.aws_region}
-    cluster_name: ${var.project_name}
-    nginx_nodeport: 30080
-  EOT
 }

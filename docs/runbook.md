@@ -33,13 +33,13 @@ cd aws
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Replace `allowed_admin_cidr` with your current public IP:
+Set both restricted source CIDRs:
 
 ```bash
 ../scripts/get-admin-cidr.sh
 ```
 
-Keep it as a `/32` unless you intentionally need a wider source range.
+`allowed_admin_cidr` controls SSH and `allowed_http_cidr` controls access to the public NLB. They are normally identical, but an explicit HTTP proxy can produce a different egress address. Keep both as `/32`s unless you intentionally need wider source ranges.
 
 ## 3. Provision EC2 Infrastructure
 
@@ -51,7 +51,7 @@ terraform plan
 terraform apply
 ```
 
-Terraform writes `ansible/inventory.ini` and `ansible/group_vars/aws.yml` after apply. Those files are generated runtime files and are not committed.
+Terraform writes `ansible/inventory.ini` after apply, including each node's public IP, private IP, AWS region, and Availability Zone. The generated runtime file is not committed.
 
 ## 4. Build Kubernetes With Ansible
 
@@ -70,6 +70,12 @@ The playbook installs containerd, kubelet, kubeadm, kubectl, and cri-tools on al
 
 The validation script applies `workloads/nginx-nodeport.yaml`, waits for rollout, proves the two replicas are on different workers in different Availability Zones, waits for both NLB targets to become healthy, curls the stable NLB endpoint, checks the PodDisruptionBudget, and writes proof under `proof/`.
 
+By default, HTTP validation runs from the workstation. If that client has unstable or proxied HTTP egress, set `allowed_http_cidr` to the control plane's public `/32`, apply that rule update, and run validation from that explicitly allowed test client:
+
+```bash
+HTTP_TEST_FROM_CONTROL_PLANE=true ./scripts/validate.sh
+```
+
 Useful manual checks:
 
 ```bash
@@ -86,6 +92,8 @@ kubectl get pods -A -o wide
 ```
 
 The script verifies the two-target baseline, drains one worker, waits for its NLB target to become unhealthy, confirms the same NLB URL continues responding through the remaining worker, uncordons the drained worker, and waits for both the Deployment and NLB target group to recover. An exit trap attempts to uncordon the selected worker if the test stops early.
+
+Use the same `HTTP_TEST_FROM_CONTROL_PLANE=true` prefix here when validation used the control plane as the restricted HTTP test client.
 
 ## 7. Debug If Needed
 

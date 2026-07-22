@@ -7,7 +7,7 @@
 - name: Label every node with its AWS topology
   ansible.builtin.command: >-
     kubectl label node {{ item }}
-    topology.kubernetes.io/region={{ aws_region }}
+    topology.kubernetes.io/region={{ hostvars[item].node_region }}
     topology.kubernetes.io/zone={{ hostvars[item].node_availability_zone }}
     --overwrite
   environment:

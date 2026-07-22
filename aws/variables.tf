@@ -17,12 +17,22 @@ variable "project_name" {
 }
 
 variable "allowed_admin_cidr" {
-  description = "Public CIDR allowed to SSH to the nodes and reach the nginx NLB."
+  description = "Public CIDR allowed to SSH to the nodes."
   type        = string
 
   validation {
     condition     = can(cidrhost(var.allowed_admin_cidr, 0))
     error_message = "allowed_admin_cidr must be a valid CIDR, for example 203.0.113.10/32."
+  }
+}
+
+variable "allowed_http_cidr" {
+  description = "Public CIDR allowed to reach the nginx NLB over HTTP. This is often the same as allowed_admin_cidr, but explicit proxies may use a different egress address."
+  type        = string
+
+  validation {
+    condition     = can(cidrhost(var.allowed_http_cidr, 0))
+    error_message = "allowed_http_cidr must be a valid CIDR, for example 203.0.113.10/32."
   }
 }
 

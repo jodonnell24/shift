@@ -15,6 +15,7 @@ aws_region="$(terraform -chdir="${aws_dir}" output -raw aws_region)"
 aws_profile="$(terraform -chdir="${aws_dir}" output -raw aws_profile)"
 nginx_url="$(terraform -chdir="${aws_dir}" output -raw nginx_url)"
 target_group_arn="$(terraform -chdir="${aws_dir}" output -raw nginx_target_group_arn)"
+http_test_from_control_plane="${HTTP_TEST_FROM_CONTROL_PLANE:-false}"
 
 mkdir -p "${proof_dir}"
 proof_file="${PROOF_FILE:-${proof_dir}/phase2-$(date +%Y%m%d-%H%M%S).txt}"
@@ -45,6 +46,23 @@ wait_for_healthy_targets() {
   return 1
 }
 
+http_get() {
+  if [[ "${http_test_from_control_plane}" == "true" ]]; then
+    ssh "${ssh_opts[@]}" "${ssh_user}@${control_ip}" \
+      "curl -fsS --retry 18 --retry-delay 5 --retry-all-errors ${nginx_url}"
+  else
+    curl -fsS --retry 18 --retry-delay 5 --retry-all-errors "${nginx_url}"
+  fi
+}
+
+http_head() {
+  if [[ "${http_test_from_control_plane}" == "true" ]]; then
+    ssh "${ssh_opts[@]}" "${ssh_user}@${control_ip}" "curl -fsS -I ${nginx_url}"
+  else
+    curl -fsS -I "${nginx_url}"
+  fi
+}
+
 echo "Applying nginx validation workload..."
 ssh "${ssh_opts[@]}" "${ssh_user}@${control_ip}" "kubectl apply -f -" < "${workload}"
 
@@ -65,7 +83,7 @@ unique_nginx_nodes="$(printf '%s\n' "${nginx_nodes}" | sed '/^$/d' | sort -u | w
 
 worker_zones="$(
   ssh "${ssh_opts[@]}" "${ssh_user}@${control_ip}" \
-    "kubectl get nodes -l node-role.kubernetes.io/worker=true -o custom-columns=ZONE:.metadata.labels.topology\\.kubernetes\\.io/zone --no-headers"
+    "kubectl get nodes -l node-role.kubernetes.io/worker=true -o json | jq -r '.items[].metadata.labels[\"topology.kubernetes.io/zone\"]'"
 )"
 unique_worker_zones="$(printf '%s\n' "${worker_zones}" | sed '/^$/d' | sort -u | wc -l | tr -d '[:space:]')"
 
@@ -79,7 +97,7 @@ wait_for_healthy_targets 2
 
 response_file="${validation_tmp_dir}/nginx.html"
 echo "Testing stable endpoint ${nginx_url}..."
-curl -fsS --retry 18 --retry-delay 5 --retry-all-errors "${nginx_url}" >"${response_file}"
+http_get >"${response_file}"
 grep -q "Welcome to nginx" "${response_file}"
 
 {
@@ -106,7 +124,7 @@ grep -q "Welcome to nginx" "${response_file}"
   echo
   echo "== curl stable nginx endpoint =="
   echo "URL: ${nginx_url}"
-  curl -fsS -I "${nginx_url}"
+  http_head
 } | tee "${proof_file}"
 
 echo

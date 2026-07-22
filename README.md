@@ -35,7 +35,7 @@ cd aws
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Set `allowed_admin_cidr` to your current public IP as a `/32`:
+Generate `/32` candidates for SSH/admin traffic and NLB HTTP traffic:
 
 ```bash
 ../scripts/get-admin-cidr.sh
@@ -83,3 +83,4 @@ Tear it down:
 See [docs/runbook.md](docs/runbook.md) for the full live-run checklist and [docs/proxmox-to-aws.md](docs/proxmox-to-aws.md) for the comparison story.
 
 The original live Phase 1 run is preserved in [docs/phase1-validation.md](docs/phase1-validation.md).
+The multi-AZ placement and automated NLB failover run is preserved in [docs/phase2-validation.md](docs/phase2-validation.md).

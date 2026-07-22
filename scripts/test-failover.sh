@@ -14,6 +14,7 @@ aws_region="$(terraform -chdir="${aws_dir}" output -raw aws_region)"
 aws_profile="$(terraform -chdir="${aws_dir}" output -raw aws_profile)"
 nginx_url="$(terraform -chdir="${aws_dir}" output -raw nginx_url)"
 target_group_arn="$(terraform -chdir="${aws_dir}" output -raw nginx_target_group_arn)"
+http_test_from_control_plane="${HTTP_TEST_FROM_CONTROL_PLANE:-false}"
 
 IFS=$'\t' read -r worker_key worker_node worker_instance_id < <(
   terraform -chdir="${aws_dir}" output -json worker_targets \
@@ -52,6 +53,15 @@ target_state() {
     --targets "Id=${worker_instance_id}" \
     --query 'TargetHealthDescriptions[0].TargetHealth.State' \
     --output text
+}
+
+http_get() {
+  if [[ "${http_test_from_control_plane}" == "true" ]]; then
+    ssh "${ssh_opts[@]}" "${ssh_user}@${control_ip}" \
+      "curl -fsS --retry 12 --retry-delay 5 --retry-all-errors ${nginx_url}"
+  else
+    curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "${nginx_url}"
+  fi
 }
 
 wait_for_healthy_target_count() {
@@ -125,7 +135,7 @@ aws elbv2 describe-target-health \
   --target-group-arn "${target_group_arn}" \
   --query 'TargetHealthDescriptions[].{Target:Target.Id,State:TargetHealth.State}' \
   --output table
-curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "${nginx_url}" | grep -q "Welcome to nginx"
+http_get | grep -q "Welcome to nginx"
 
 echo
 echo "== Disruption: drain ${worker_node} =="
@@ -147,7 +157,7 @@ aws elbv2 describe-target-health \
 
 echo "Confirming the same NLB URL remains available through the healthy worker..."
 for attempt in 1 2 3 4 5; do
-  curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "${nginx_url}" | grep -q "Welcome to nginx"
+  http_get | grep -q "Welcome to nginx"
   echo "Failover request ${attempt}: HTTP content verified"
 done
 
@@ -167,7 +177,7 @@ aws elbv2 describe-target-health \
   --target-group-arn "${target_group_arn}" \
   --query 'TargetHealthDescriptions[].{Target:Target.Id,State:TargetHealth.State}' \
   --output table
-curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "${nginx_url}" | grep -q "Welcome to nginx"
+http_get | grep -q "Welcome to nginx"
 
 echo
 echo "Failover validation passed. Proof written to ${proof_file}"
